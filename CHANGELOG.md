@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.3.0 (2026-12-19)
 
 - **Reconnect supervisor: the bus outlives its client library's retry task** (`hjs-rb1`): a broker outage of 11.2 minutes became a 29.75-minute wake blackout (estate incident est-vzqhn, 2026-12-03: retry stream beat for 43s, then 25 minutes of nothing while the broker was already back; the page cleared only on a platform restart) because nats-py's reconnect task died mid-outage with an unretrieved exception — 17 `ECONNREFUSED` retries, then permanent silence — and the plugin only reconnected when a later full platform restart rebuilt the adapter. The bus now supervises reconnection: while disconnected it ticks every `reconnect_wait_s`, and when the library's task stream stops beating (done-with-exception, or a zombie client with nothing retrying) it logs ONE line naming the exception and rebuilds the client itself, re-binding every wake consumer by durable identity (specs keyed by queue, so rebind is idempotent and retirement-aware), with capped-exponential backoff that never stops under `reconnect_attempts=-1`. Keepalive `ping_interval_s` (default 30s) bounds silent-death detection on half-closed transports; `reconnect_time_wait`/`connect_timeout` are now config-settable (previously dataclass-only); `jetstream_status` gained `retrying_since`, emitted exactly while retrying — it can no longer decorate a dead client. Runtime-route removal retires by queue identity, so an un-register after an internal rebind drains the live generation instead of a stale handle. Falsifiers: hermetic supervisor unit tests (decision table, backoff cap, rebind, retire) + `tests/reconnect_supervisor_drill.py` (real server SIGKILL, 50s outage no-give-up proof, injected dead-task rebuild with post-recovery wake roundtrip) wired into CI live.
 
@@ -16,18 +16,7 @@
 - **README install: git-URL flattening note** (`hjs-mrc`): a raw git-URL install lands the full clone with the unit nested below the loader's view and the plugin silently deregisters; the README now gives the one-line flatten remedy. (Catalog pin staleness was fixed separately upstream — catalog PR NousResearch/hermes-agent#141282, merged 2026-10-19.)
 - **Failed runtime re-register no longer destroys the route it was replacing** (`hjs-a7i`): `jetstream_wake` register over an existing name rolled back by deleting the prior row and tearing down nothing; a refused live bind left the working route gone from the store while its live sub could orphan. Rollback now restores the prior row and leaves the prior live sub untouched; the adapter drains a prior sub only after the new bind succeeds, and on drain failure drops the new sub instead of double-binding one durable.
 - **`scripts/wake_authz_digest.py`** (`hjs-oes`): read-only wake-authz digest — effective allowlist (`JETSTREAM_ALLOWED_USERS` + `GATEWAY_ALLOWED_USERS` from the profile `.env`), every route known from on-disk state (runtime store, wake ledger, optional `--settings` for config routes), and a per-route `AUTHORIZED | DROPPED` verdict; exit 1 if any route would be silently dropped. Default-deny drops were a gateway WARNING line only; the digest makes the authz surface agent-readable without log archaeology.
-## 1.2.1 (2026-11-18)
-
-- **Event-job wakes queue instead of dropping (`hjs-wakeq`)**: a wake whose `job:` fire was
-  refused because a lap is in flight (`Job is already being fired by the scheduler`) used to
-  be acked as an `incomplete` warning — the event was seen by no one and the only backstop
-  was the job's wall-clock schedule. Now such a refusal files a durable re-fire intent via
-  the cron layer's `trigger_job` run-now marker: the scheduler drains it as ONE extra fire
-  after the in-flight lap, repeats during the lap coalesce into that single extra lap, the
-  transient event context rides into the drained run, and the intent survives a gateway
-  restart. Gone/paused/terminal refusals still warn and do NOT queue (a stale event can't
-  resurrect a job). Public API, config keys, and wire behavior unchanged; only the
-  in-flight-refusal branch changes. (`fix(wake)` hjs-wakeq)
+- **Event-job wakes queue instead of dropping (`hjs-wakeq`)**: a wake whose `job:` fire was refused because a lap is in flight (`Job is already being fired by the scheduler`) used to be acked as an `incomplete` warning — the event was seen by no one and the only backstop was the job's wall-clock schedule. Now such a refusal files a durable re-fire intent via the cron layer's `trigger_job` run-now marker: the scheduler drains it as ONE extra fire after the in-flight lap, repeats during the lap coalesce into that single extra lap, the transient event context rides into the drained run, and the intent survives a gateway restart. Gone/paused/terminal refusals still warn and do NOT queue (a stale event can't resurrect a job). Public API, config keys, and wire behavior unchanged; only the in-flight-refusal branch changes. (`fix(wake)` hjs-wakeq)
 
 ## 1.2.0 (2026-10-18)
 
